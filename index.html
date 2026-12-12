@@ -13,7 +13,7 @@ body{margin:0;font:14px/1.5 -apple-system,'Segoe UI',sans-serif;background:var(-
 main{max-width:960px;margin:auto;padding:24px 16px}
 h1{font-size:22px;font-weight:500;margin:0 0 12px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
-input[type=text],textarea{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+input[type=text],input[type=password],textarea{margin-bottom:6px;width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 textarea{min-height:110px;font:12px monospace}
 button{font:inherit;padding:6px 14px;margin:8px 6px 0 0;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer}
 a{color:inherit}
@@ -27,6 +27,14 @@ p{color:var(--muted);margin:8px 0 0}
 <body>
 <main>
 <h1>Objection.lol Character Sprite Downloader</h1>
+
+<section>
+  <p>Log in to use share codes. Your details go only to objection.lol and aren't saved.</p>
+  <input type="text" id="email" placeholder="Email" autocomplete="username">
+  <input type="password" id="password" placeholder="Password" autocomplete="current-password">
+  <button id="loginBtn">Log in</button>
+  <p id="loginStatus" role="status"></p>
+</section>
 
 <section>
   <label for="ids">Character IDs or share codes (separate several with commas)</label>
@@ -55,6 +63,8 @@ p{color:var(--muted);margin:8px 0 0}
 <script>
 const SITE = 'https://objection.lol';
 const API = SITE + '/api/assets/character/';
+let token = null;
+const authHeaders = () => token ? { Authorization: 'Bearer ' + token } : {};
 const $ = id => document.getElementById(id);
 let items = [];
 
@@ -100,24 +110,27 @@ function show(){
 
 $('fetchBtn').onclick = async () => {
   // Accept IDs, share codes or full API links
-  const ids = [...new Set($('ids').value.split(/[\s,]+/).map(s => s.split('/').filter(Boolean).pop() || '')
+  const entered = [...new Set($('ids').value.split(/[\s,]+/).map(s => s.split('/').filter(Boolean).pop() || '')
     .filter(s => /^(\d+|[a-z]{6})$/i.test(s))
     .map(s => /^\d+$/.test(s) ? s : 'code/' + s.toUpperCase()))];
-  if (!ids.length) return status('Enter a character ID such as 2, or a six-letter share code.', true);
+  const ids = entered;
+  if (!entered.length) return status('Enter a character ID such as 2, or a six-letter share code.', true);
   $('fetchBtn').disabled = true;
   items = [];
   const failed = [];
   for (const id of ids){
     status(`Fetching character ${esc(id)}…`);
     try{
-      // Share codes are looked up with POST, numeric IDs with GET
-      const res = await fetch(API + id, { method: id.startsWith('code/') ? 'POST' : 'GET' });
+      const res = await fetch(API + id, {
+        method: id.startsWith('code/') ? 'POST' : 'GET',
+        headers: authHeaders()
+      });
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
       let found = extract(data);
       // If a share code only returns an ID, look the character up by that ID
       if (!found.length && data.id){
-        const full = await fetch(API + data.id);
+        const full = await fetch(API + data.id, { headers: authHeaders() });
         if (!full.ok) throw new Error(full.status);
         found = extract(await full.json());
       }
@@ -128,10 +141,33 @@ $('fetchBtn').onclick = async () => {
   show();
   $('fetchBtn').disabled = false;
   if (!failed.length) return status(`Found ${items.length} images.`);
-  status(`Couldn't fetch ${failed.map(esc).join(', ')}. The code may be wrong, or your browser blocked the request. Use the paste box below.`, true);
+  status(`Couldn't fetch ${failed.map(esc).join(', ')}. Share codes need you to log in above. If login fails too, use the paste box below.`, true);
   $('manual').open = true;
   $('links').innerHTML = 'Open, copy everything, and paste (one character at a time): ' +
     failed.map(id => `<a href="${API}${id}" target="_blank" rel="noopener">character ${id}</a>`).join(', ');
+};
+$('loginBtn').onclick = async () => {
+  const say = msg => $('loginStatus').textContent = msg;
+  say('Logging in…');
+  let res;
+  try{
+    res = await fetch(SITE + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: $('email').value, password: $('password').value })
+    });
+  }catch(e){ return say("Your browser couldn't reach the login. The site probably blocks saved pages."); }
+  if (!res.ok) return say(`Login failed (error ${res.status}). Check your email and password.`);
+  // The token's field name isn't known, so search the response for it
+  const find = node => {
+    for (const [k, v] of Object.entries(node || {})){
+      if (typeof v === 'string' && /jwt|token/i.test(k) && !/refresh/i.test(k)) return v;
+      if (v && typeof v === 'object'){ const t = find(v); if (t) return t; }
+    }
+  };
+  token = find(await res.json().catch(() => null)) || null;
+  $('password').value = '';
+  say(token ? 'Logged in.' : "The site accepted the login but didn't return a token, so share codes may not work.");
 };
 $('ids').onkeydown = e => { if (e.key === 'Enter') $('fetchBtn').click(); };
 
@@ -174,7 +210,7 @@ $('zipBtn').onclick = async () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
   status(ok === picked.length ? `Downloaded ${ok} images.`
-    : `Downloaded ${ok} of ${picked.length}. Your browser blocked the rest, so use the Python script or each Open link.`, ok !== picked.length);
+    : `Downloaded ${ok} of ${picked.length}. Your browser blocked the rest, so save those with their Open links.`, ok !== picked.length);
   $('zipBtn').disabled = false;
 };
 </script>
